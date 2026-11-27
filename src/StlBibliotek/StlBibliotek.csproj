@@ -7,4 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>StlBibliotek</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="StlBibliotek.Tests" />
+  </ItemGroup>
 </Project>

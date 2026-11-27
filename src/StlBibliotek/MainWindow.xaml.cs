@@ -5,8 +5,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Media.Media3D;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -14,41 +12,30 @@ namespace StlBibliotek;
 
 public partial class MainWindow : Window
 {
-    private readonly string database;
+    private readonly ILibrary library;
     private readonly DispatcherTimer noteTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
-    private Catalog? catalog;
     private ICollectionView? view;
     private ModelRow? active;
     private string root = "";
-    private string[] words = [];
+    private LibraryFilter filter = new("", PrintFilter.All);
     private CancellationTokenSource? previewRequest;
     private bool showingSelection;
     private bool dirty;
     private Point? dragPosition;
-    private const double InitialYaw = 1.05;
-    private const double InitialPitch = 0.42;
-    private double yaw;
-    private double pitch;
-    private double zoomFactor;
-    private double modelRadius;
-    private Vector3D modelHalfSize;
+    private readonly OrbitCamera orbitCamera = new();
     private string[] photos = [];
     private int photoIndex;
     private int photoRequest;
 
-    public MainWindow() : this(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StlBibliotek", "catalog.db")) { }
-
-    internal MainWindow(string database)
+    internal MainWindow(ILibrary library)
     {
-        this.database = database;
+        this.library = library;
         InitializeComponent();
         ResetCamera();
         noteTimer.Tick += (_, _) => SaveNote();
         try
         {
-            catalog = new Catalog(database);
-            root = catalog.Root;
+            root = library.Root;
             RefreshLibrary();
         }
         catch (Exception error)
@@ -63,7 +50,7 @@ public partial class MainWindow : Window
         string? selectedPath = active?.Entry.Path;
         RootLabel.Text = root;
         RootLabel.ToolTip = root;
-        var rows = catalog!.Load(root)
+        var rows = library.Load(root)
             .Select(entry => new ModelRow(entry, root))
             .OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(row => row.Folder, StringComparer.CurrentCultureIgnoreCase)
@@ -77,23 +64,12 @@ public partial class MainWindow : Window
         SetCount();
     }
 
-    private bool Matches(object item)
-    {
-        var row = (ModelRow)item;
-        bool include = Filter.SelectedIndex switch
-        {
-            1 => row.Entry.Printed && !row.Entry.Missing,
-            2 => !row.Entry.Printed && !row.Entry.Missing,
-            3 => row.Entry.Missing,
-            _ => true
-        };
-        return include && words.All(word => row.Entry.Path.Contains(word, StringComparison.OrdinalIgnoreCase));
-    }
+    private bool Matches(object item) => filter.Matches(((ModelRow)item).Entry);
 
     private void FilterChanged(object sender, RoutedEventArgs e)
     {
         if (view == null) return;
-        words = Search.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        filter = new LibraryFilter(Search.Text, (PrintFilter)Filter.SelectedIndex);
         view.Refresh();
         if (ScanButton.IsEnabled) SetCount();
     }
@@ -115,7 +91,7 @@ public partial class MainWindow : Window
         try
         {
             string chosen = Path.TrimEndingDirectorySeparator(dialog.FolderName);
-            catalog!.Root = chosen;
+            library.Root = chosen;
             root = chosen;
             RefreshLibrary();
         }
@@ -134,13 +110,7 @@ public partial class MainWindow : Window
         var progress = new Progress<int>(count => Status.Text = $"Scanner… {count:N0} STL-filer fundet");
         try
         {
-            var result = await Task.Run(() =>
-            {
-                var found = Scanner.Scan(scanRoot, progress);
-                using var connection = new Catalog(database);
-                connection.Update(scanRoot, found);
-                return found;
-            });
+            var result = await Task.Run(() => library.Scan(scanRoot, progress));
             if (!SaveNote(showError: true)) return;
             RefreshLibrary();
             Status.Text = $"Scanning færdig · {result.Files.Count:N0} STL-filer fundet";
@@ -203,9 +173,7 @@ public partial class MainWindow : Window
             if (request.IsCancellationRequested) return;
 
             Geometry.Geometry = preview.Mesh;
-            double span = Math.Max(preview.Size.X, Math.Max(preview.Size.Y, preview.Size.Z));
-            modelHalfSize = preview.Size / (2 * span);
-            modelRadius = modelHalfSize.Length;
+            orbitCamera.SetModelSize(preview.Size);
             UpdateCamera();
             PreviewMessage.Visibility = Visibility.Collapsed;
             string triangleLabel = preview.Triangles == 1 ? "trekant" : "trekanter";
@@ -252,7 +220,7 @@ public partial class MainWindow : Window
         if (active == null) return true;
         try
         {
-            catalog!.Save(active.Entry.Path, Note.Text, printed);
+            library.Save(active.Entry.Path, Note.Text, printed);
             active.Entry = active.Entry with { Note = Note.Text, Printed = printed };
             dirty = false;
             return true;
@@ -303,43 +271,20 @@ public partial class MainWindow : Window
             return;
         }
         previewRequest?.Cancel();
-        catalog?.Dispose();
+        library.Dispose();
     }
 
     private void ResetCamera()
     {
-        yaw = InitialYaw;
-        pitch = InitialPitch;
-        modelRadius = 0.75;
-        modelHalfSize = new(0.5, 0.5, 0.5);
-        zoomFactor = 1;
+        orbitCamera.Reset();
         UpdateCamera();
     }
 
     private void UpdateCamera()
     {
-        var direction = new Vector3D(Math.Cos(pitch) * Math.Sin(yaw), Math.Cos(pitch) * Math.Cos(yaw), Math.Sin(pitch));
-        double aspect = Math.Max(0.1, PreviewArea.ActualWidth / Math.Max(1, PreviewArea.ActualHeight));
-        double horizontal = Math.Tan(Camera.FieldOfView * Math.PI / 360);
-        double vertical = horizontal / aspect;
-        // Fit the initial view to the model bounds. Keep the same scale during orbit.
-        var home = new Vector3D(Math.Cos(InitialPitch) * Math.Sin(InitialYaw), Math.Cos(InitialPitch) * Math.Cos(InitialYaw), Math.Sin(InitialPitch));
-        var right = Vector3D.CrossProduct(new Vector3D(0, 0, 1), home);
-        right.Normalize();
-        var up = Vector3D.CrossProduct(home, right);
-        double fit = modelRadius;
-        for (int corner = 0; corner < 8; corner++)
-        {
-            var point = new Vector3D((corner & 1) == 0 ? modelHalfSize.X : -modelHalfSize.X,
-                (corner & 2) == 0 ? modelHalfSize.Y : -modelHalfSize.Y,
-                (corner & 4) == 0 ? modelHalfSize.Z : -modelHalfSize.Z);
-            double side = Math.Abs(Vector3D.DotProduct(point, right)) / horizontal;
-            double height = Math.Abs(Vector3D.DotProduct(point, up)) / vertical;
-            fit = Math.Max(fit, Vector3D.DotProduct(point, home) + 1.12 * Math.Max(side, height));
-        }
-        double distance = fit * zoomFactor;
-        Camera.Position = (Point3D)(distance * direction);
-        Camera.LookDirection = -direction;
+        var view = orbitCamera.GetView(PreviewArea.ActualWidth, PreviewArea.ActualHeight, Camera.FieldOfView);
+        Camera.Position = view.Position;
+        Camera.LookDirection = view.LookDirection;
         Camera.UpDirection = new(0, 0, 1);
     }
 
@@ -354,8 +299,7 @@ public partial class MainWindow : Window
     {
         if (dragPosition is not { } previous || !PreviewArea.IsMouseCaptured) return;
         var point = e.GetPosition(PreviewArea);
-        yaw += (point.X - previous.X) * 0.011;
-        pitch = Math.Clamp(pitch + (point.Y - previous.Y) * 0.011, -1.55, 1.55);
+        orbitCamera.Rotate(point.X - previous.X, point.Y - previous.Y);
         dragPosition = point;
         UpdateCamera();
     }
@@ -369,7 +313,7 @@ public partial class MainWindow : Window
     private void Zoom(object sender, MouseWheelEventArgs e)
     {
         if (Geometry.Geometry == null || Gallery.Visibility == Visibility.Visible) return;
-        zoomFactor = Math.Clamp(zoomFactor * Math.Pow(1.15, -e.Delta / 120.0), 0.2, 5);
+        orbitCamera.Zoom(e.Delta);
         UpdateCamera();
     }
 
@@ -392,12 +336,7 @@ public partial class MainWindow : Window
         string path = model.Entry.Path;
         try
         {
-            var images = await Task.Run(() => Directory.EnumerateFiles(Path.GetDirectoryName(path)!)
-                .Where(file => Path.GetExtension(file).ToUpperInvariant() is ".JPG" or ".JPEG" or ".PNG" or ".BMP" or ".GIF" or ".TIF" or ".TIFF")
-                .OrderByDescending(file => string.Equals(Path.GetFileNameWithoutExtension(file),
-                    Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase))
-                .ThenBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                .ToArray());
+            var images = await Task.Run(() => FolderPhotos.Find(path));
 
             if (!ReferenceEquals(active, model) || images.Length == 0) return;
             photos = images;
@@ -455,7 +394,7 @@ public partial class MainWindow : Window
         GalleryMessage.Text = "Indlæser billede…";
         try
         {
-            var image = await Task.Run(() => LoadPhoto(path));
+            var image = await Task.Run(() => FolderPhotos.Load(path));
             if (request != photoRequest) return;
             GalleryImage.Source = image;
             GalleryMessage.Text = "";
@@ -466,19 +405,6 @@ public partial class MainWindow : Window
             if (request == photoRequest)
                 GalleryMessage.Text = "Billedet kunne ikke åbnes.";
         }
-    }
-
-    private static BitmapImage LoadPhoto(string path)
-    {
-        using var stream = File.OpenRead(path);
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.StreamSource = stream;
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = 1600;
-        image.EndInit();
-        image.Freeze();
-        return image;
     }
 
     private sealed class ModelRow(ModelEntry entry, string root) : INotifyPropertyChanged

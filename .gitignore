@@ -1,3 +1,33 @@
-bin/
-obj/
+# Build and publish output
+[Bb]in/
+[Oo]bj/
+[Aa]rtifacts/
+publish/
+
+# Visual Studio and user settings
 .vs/
+*.user
+*.suo
+*.rsuser
+*.userosscache
+*.sln.docstates
+
+# Tests and coverage
+[Tt]est[Rr]esults/
+*.trx
+*.coverage
+*.coveragexml
+coverage.cobertura.xml
+coverage.opencover.xml
+coverage.json
+coverage.info
+
+# Local catalog and diagnostic files
+catalog.db
+catalog.db-*
+*.log
+*.binlog
+
+# Windows Explorer
+Thumbs.db
+Desktop.ini

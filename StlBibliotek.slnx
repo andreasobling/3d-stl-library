@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StlBibliotek/StlBibliotek.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/StlBibliotek.Tests/StlBibliotek.Tests.csproj" />
+  </Folder>
+</Solution>
