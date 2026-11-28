@@ -1,0 +1,44 @@
+<Window x:Class="StlBibliotek.LibraryFoldersWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Biblioteksmapper" Width="650" Height="400" MinWidth="460" MinHeight="300"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="13"
+    Background="{DynamicResource Canvas}" Foreground="{DynamicResource Text}">
+    <Window.Resources>
+        <ResourceDictionary Source="Appearance/ButtonStyles.xaml"/>
+    </Window.Resources>
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="Biblioteksmapper" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock Grid.Row="1" Margin="0,6,0,12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
+                   Text="Scan bibliotek gennemgår alle mapper på listen og deres undermapper."/>
+        <ListBox x:Name="FolderList" Grid.Row="2" ItemsSource="{Binding}" SelectionMode="Extended"
+                 SelectionChanged="SelectionChanged" AutomationProperties.Name="Valgte biblioteksmapper"
+                 Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}"
+                 BorderBrush="{DynamicResource Stroke}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Padding" Value="8,5"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <DockPanel Grid.Row="3" Margin="0,14,0,0" LastChildFill="False">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button Content="Tilføj…" Click="AddFolders" Margin="0,0,8,0"/>
+                <Button x:Name="RemoveButton" Content="Fjern fra listen" IsEnabled="False" Click="RemoveFolders"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button Content="Annuller" IsCancel="True" Margin="0,0,8,0"/>
+                <Button x:Name="SaveButton" Content="Gem mapper" IsDefault="True" Click="SaveFolders"
+                        Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

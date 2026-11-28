@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace StlBibliotek;
 
@@ -18,6 +19,7 @@ internal sealed class Catalog : IDisposable
             Check(sqlite3_open(file, out db));
             Check(sqlite3_busy_timeout(db, 5000));
             Execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), root TEXT NOT NULL)");
+            Execute("CREATE TABLE IF NOT EXISTS library_folders (id INTEGER PRIMARY KEY CHECK(id=1), paths TEXT NOT NULL)");
             Execute("""
                 CREATE TABLE IF NOT EXISTS models (
                     path_key TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL,
@@ -33,45 +35,75 @@ internal sealed class Catalog : IDisposable
         }
     }
 
-    public string Root
+    public IReadOnlyList<string> Roots
     {
         get
         {
-            using var query = new Statement(this, "SELECT root FROM settings WHERE id=1");
-            return query.Read() ? query.Text(0) : @"D:\3D printing";
+            using var folders = new Statement(this, "SELECT paths FROM library_folders WHERE id=1");
+            if (folders.Read())
+                return JsonSerializer.Deserialize<string[]>(folders.Text(0)) ?? [];
+
+            using var legacy = new Statement(this, "SELECT root FROM settings WHERE id=1");
+            return legacy.Read() ? [LibraryFolders.Normalize(legacy.Text(0))] : [@"D:\3D printing"];
         }
-        set => Execute("INSERT INTO settings(id,root) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET root=excluded.root", value);
+        set
+        {
+            var roots = value.Select(LibraryFolders.Normalize).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (roots.Length == 0) throw new ArgumentException("Vælg mindst én biblioteksmappe.", nameof(value));
+            Execute("INSERT INTO library_folders(id,paths) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET paths=excluded.paths",
+                JsonSerializer.Serialize(roots));
+        }
     }
 
-    public List<ModelEntry> Load(string root)
+    public List<ModelEntry> Load(IReadOnlyList<string> roots)
     {
         using var query = new Statement(this, "SELECT path,note,printed,missing FROM models WHERE path_key LIKE ?1 ESCAPE '!'");
-        query.Bind(1, Pattern(root));
-        var result = new List<ModelEntry>();
-        while (query.Read())
-            result.Add(new(query.Text(0), query.Text(1), query.Number(2) != 0, query.Number(3) != 0));
-        return result;
+        var entries = new Dictionary<string, ModelEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (string root in roots)
+        {
+            query.Bind(1, Pattern(root));
+            while (query.Read())
+            {
+                string path = query.Text(0);
+                entries.TryAdd(path, new(path, query.Text(1), query.Number(2) != 0, query.Number(3) != 0));
+            }
+            query.Reset();
+        }
+        return entries.Values.ToList();
     }
 
     public void Save(string path, string note, bool printed) =>
         Execute("UPDATE models SET note=?2,printed=?3 WHERE path_key=?1", Key(path), note, printed ? 1L : 0L);
 
-    public void Update(string root, ScanResult scan)
+    public List<ModelEntry> Update(IReadOnlyList<FolderScan> folders, IReadOnlyList<ScannedFile> files)
     {
-        string pattern = Pattern(root);
+        var found = files.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // An explicitly chosen subfolder takes precedence over an ancestor's scan status.
+        var coverage = folders.Select(folder => (Prefix: LibraryFolders.Prefix(folder.Folder), folder.Complete))
+            .OrderByDescending(folder => folder.Prefix.Length).ToArray();
+        var missing = new List<ModelEntry>();
         Execute("BEGIN IMMEDIATE");
         try
         {
-            if (scan.Errors == 0)
-                Execute("UPDATE models SET missing=1 WHERE path_key LIKE ?1 ESCAPE '!' AND missing=0", pattern);
+            using var markMissing = new Statement(this, "UPDATE models SET missing=1 WHERE path_key=?1");
+            foreach (var entry in Load(folders.Where(folder => folder.Complete).Select(folder => folder.Folder).ToArray()))
+            {
+                if (found.Contains(entry.Path) ||
+                    !coverage.FirstOrDefault(folder => entry.Path.StartsWith(folder.Prefix, StringComparison.OrdinalIgnoreCase)).Complete) continue;
 
-            // A file keeps its metadata when the selected library root changes.
+                missing.Add(entry with { Missing = true });
+                if (entry.Missing) continue;
+                markMissing.Bind(1, Key(entry.Path));
+                markMissing.Run();
+                markMissing.Reset();
+            }
+
             using var upsert = new Statement(this, """
                 INSERT INTO models(path_key,path,size,modified) VALUES(?1,?2,?3,?4)
                 ON CONFLICT(path_key) DO UPDATE SET path=excluded.path,size=excluded.size,
                     modified=excluded.modified,missing=0
                 """);
-            foreach (var item in scan.Files)
+            foreach (var item in files)
             {
                 upsert.Bind(1, Key(item.Path));
                 upsert.Bind(2, item.Path);
@@ -81,6 +113,7 @@ internal sealed class Catalog : IDisposable
                 upsert.Reset();
             }
             Execute("COMMIT");
+            return missing;
         }
         catch
         {
@@ -118,8 +151,7 @@ internal sealed class Catalog : IDisposable
 
     private static string Pattern(string root)
     {
-        string prefix = Key(root);
-        if (!Path.EndsInDirectorySeparator(prefix)) prefix += Path.DirectorySeparatorChar;
+        string prefix = LibraryFolders.Prefix(Key(root));
         return prefix.Replace("!", "!!").Replace("%", "!%").Replace("_", "!_") + "%";
     }
 

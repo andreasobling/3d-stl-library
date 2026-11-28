@@ -171,7 +171,7 @@
                     <ComboBoxItem Content="Ikke printet"/>
                     <ComboBoxItem Content="Mangler"/>
                 </ComboBox>
-                <Button x:Name="FolderButton" Grid.Column="3" Content="Vælg mappe…" Click="ChooseFolder" Margin="8,0,0,0"/>
+                <Button x:Name="FolderButton" Grid.Column="3" Content="Mapper…" Click="ChooseFolders" Margin="8,0,0,0"/>
                 <Button x:Name="ScanButton" Grid.Column="4" Content="Scan bibliotek" Click="Scan" Margin="8,0,0,0"
                         FontWeight="SemiBold" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" BorderBrush="{DynamicResource Accent}"/>
             </Grid>

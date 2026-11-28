@@ -2,7 +2,7 @@
 
 Et lokalt Windows-program til at finde og holde styr på STL-filer til 3D-print.
 
-- Scan en mappe og dens undermapper. Startmappen er `D:\3D printing` og kan ændres med **Vælg mappe**.
+- Tilføj en eller flere biblioteksmapper med **Mapper…**. Listen gemmes, og **Scan bibliotek** gennemgår alle valgte mapper og deres undermapper. Startmappen er `D:\3D printing`.
 - Søg på filnavn og mappesti, og filtrér efter printstatus.
 - Rotér og zoom i 3D-visningen, eller vælg **Billeder**, når der ligger billeder i modellens mappe.
 - Skriv noter, og markér modeller som printet. Ændringer gemmes automatisk i `%LOCALAPPDATA%\StlBibliotek\catalog.db`.

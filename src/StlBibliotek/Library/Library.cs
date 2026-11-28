@@ -1,11 +1,20 @@
+using System.IO;
+
 namespace StlBibliotek;
+
+internal sealed record ScanProgress(string Folder, int Number, int Total, int FilesFound);
+internal sealed record FolderScan(string Folder, ScanResult? Result, string? Failure = null)
+{
+    public bool Complete => Result is { Errors: 0 };
+}
+internal sealed record LibraryScan(int FilesFound, IReadOnlyList<FolderScan> Folders, IReadOnlyList<ModelEntry> Missing);
 
 internal interface ILibrary : IDisposable
 {
-    string Root { get; set; }
-    IReadOnlyList<ModelEntry> Load(string root);
+    IReadOnlyList<string> Roots { get; set; }
+    IReadOnlyList<ModelEntry> Load(IReadOnlyList<string> roots);
     void Save(string path, string note, bool printed);
-    ScanResult Scan(string root, IProgress<int> progress);
+    LibraryScan Scan(IReadOnlyList<string> roots, IProgress<ScanProgress> progress);
     int RemoveMissing(IReadOnlyList<string> paths);
 }
 
@@ -14,22 +23,41 @@ internal sealed class LocalLibrary(string database) : ILibrary
     // A scan runs on a worker thread and owns a separate SQLite connection.
     private readonly Lazy<Catalog> catalog = new(() => new Catalog(database));
 
-    public string Root
+    public IReadOnlyList<string> Roots
     {
-        get => catalog.Value.Root;
-        set => catalog.Value.Root = value;
+        get => catalog.Value.Roots;
+        set => catalog.Value.Roots = value;
     }
 
-    public IReadOnlyList<ModelEntry> Load(string root) => catalog.Value.Load(root);
+    public IReadOnlyList<ModelEntry> Load(IReadOnlyList<string> roots) => catalog.Value.Load(roots);
 
     public void Save(string path, string note, bool printed) => catalog.Value.Save(path, note, printed);
 
-    public ScanResult Scan(string root, IProgress<int> progress)
+    public LibraryScan Scan(IReadOnlyList<string> roots, IProgress<ScanProgress> progress)
     {
-        var scan = Scanner.Scan(root, progress);
+        var folders = new List<FolderScan>();
+        for (int i = 0; i < roots.Count; i++)
+        {
+            string folder = roots[i];
+            int number = i + 1;
+            progress.Report(new(folder, number, roots.Count, 0));
+            try
+            {
+                var result = Scanner.Scan(folder, count => progress.Report(new(folder, number, roots.Count, count)));
+                folders.Add(new(folder, result));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                folders.Add(new(folder, null, error.Message));
+            }
+        }
+
+        var files = folders.Where(folder => folder.Result != null).SelectMany(folder => folder.Result!.Files)
+            .DistinctBy(file => file.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (folders.All(folder => folder.Result == null)) return new(0, folders, []);
+
         using var connection = new Catalog(database);
-        connection.Update(root, scan);
-        return scan;
+        return new(files.Length, folders, connection.Update(folders, files));
     }
 
     public int RemoveMissing(IReadOnlyList<string> paths) => catalog.Value.RemoveMissing(paths);

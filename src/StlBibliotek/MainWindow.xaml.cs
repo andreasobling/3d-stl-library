@@ -6,7 +6,6 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Threading;
-using Microsoft.Win32;
 
 namespace StlBibliotek;
 
@@ -19,7 +18,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer noteTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private ICollectionView? view;
     private ModelRow? active;
-    private string root = "";
+    private IReadOnlyList<string> roots = [];
     private LibraryFilter filter = new("", PrintFilter.All);
     private CancellationTokenSource? previewRequest;
     private bool showingSelection;
@@ -45,7 +44,7 @@ public partial class MainWindow : Window
         noteTimer.Tick += (_, _) => SaveNote();
         try
         {
-            root = library.Root;
+            roots = library.Roots;
             RefreshLibrary();
         }
         catch (Exception error)
@@ -58,10 +57,11 @@ public partial class MainWindow : Window
     private void RefreshLibrary()
     {
         string? selectedPath = active?.Entry.Path;
-        RootLabel.Text = root;
-        RootLabel.ToolTip = root;
-        var rows = library.Load(root)
-            .Select(entry => new ModelRow(entry, root))
+        string? singleRoot = roots.Count == 1 ? roots[0] : null;
+        RootLabel.Text = singleRoot ?? $"{roots.Count:N0} biblioteksmapper";
+        RootLabel.ToolTip = string.Join(Environment.NewLine, roots);
+        var rows = library.Load(roots)
+            .Select(entry => new ModelRow(entry, singleRoot))
             .OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(row => row.Folder, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
@@ -92,28 +92,27 @@ public partial class MainWindow : Window
 
     private void SetCount()
     {
+        Status.ToolTip = null;
         int count = Files.Items.Count;
         Status.Text = count == 0 && string.IsNullOrWhiteSpace(Search.Text) && Filter.SelectedIndex == 0
             ? "Klik på Scan bibliotek for at finde STL-filer."
             : $"{count:N0} {(count == 1 ? "model" : "modeller")} vist";
     }
 
-    private void ChooseFolder(object sender, RoutedEventArgs e)
+    private void ChooseFolders(object sender, RoutedEventArgs e)
     {
         if (!SaveNote(showError: true)) return;
-        var dialog = new OpenFolderDialog { Title = "Vælg bibliotekets mappe" };
-        if (Directory.Exists(root)) dialog.InitialDirectory = root;
-        if (dialog.ShowDialog(this) != true) return;
+        var dialog = new LibraryFoldersWindow(roots, appearance.Theme) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
         try
         {
-            string chosen = Path.TrimEndingDirectorySeparator(dialog.FolderName);
-            library.Root = chosen;
-            root = chosen;
+            library.Roots = dialog.Folders;
+            roots = library.Roots;
             RefreshLibrary();
         }
         catch (Exception error)
         {
-            Status.Text = $"Mappen kunne ikke vælges. {error.Message}";
+            Status.Text = $"Mapperne kunne ikke gemmes. {error.Message}";
         }
     }
 
@@ -122,21 +121,33 @@ public partial class MainWindow : Window
         if (!SaveNote(showError: true)) return;
         ScanButton.IsEnabled = FolderButton.IsEnabled = false;
         Status.Text = "Scanner efter STL-filer…";
-        string scanRoot = root;
-        var progress = new Progress<int>(count => Status.Text = $"Scanner… {count:N0} STL-filer fundet");
+        Status.ToolTip = null;
+        var scanRoots = roots;
+        var progress = new Progress<ScanProgress>(step =>
+        {
+            Status.Text = $"Scanner mappe {step.Number:N0} af {step.Total:N0} · {step.FilesFound:N0} STL-filer fundet i mappen";
+            Status.ToolTip = step.Folder;
+        });
         try
         {
-            var result = await Task.Run(() => library.Scan(scanRoot, progress));
+            var result = await Task.Run(() => library.Scan(scanRoots, progress));
             if (!IsLoaded || !SaveNote(showError: true)) return;
 
-            string summary = $"Scanning færdig · {result.Files.Count:N0} STL-filer fundet";
-            if (result.Errors > 0)
-                summary += $" · {result.Errors:N0} læsefejl. Tidligere registrerede filer beholder deres status.";
-            else
-                summary += ReviewMissingModels(scanRoot);
+            int unreadable = result.Folders.Count(folder => folder.Result == null);
+            int errors = result.Folders.Sum(folder => folder.Result?.Errors ?? 0);
+            string summary = unreadable == scanRoots.Count
+                ? "Ingen af biblioteksmapperne kunne åbnes"
+                : $"Scanning færdig · {result.FilesFound:N0} STL-filer fundet";
+            if (unreadable > 0 && unreadable < scanRoots.Count)
+                summary += $" · {unreadable:N0} {(unreadable == 1 ? "mappe kunne" : "mapper kunne")} ikke åbnes";
+            if (errors > 0) summary += $" · {errors:N0} læsefejl";
+            summary += ReviewMissingModels(result.Missing, scanRoots.Count == 1 ? scanRoots[0] : null);
 
             RefreshLibrary();
             Status.Text = summary;
+            if (unreadable > 0 || errors > 0)
+                Status.ToolTip = string.Join(Environment.NewLine, result.Folders.Where(folder => !folder.Complete).Select(folder =>
+                    folder.Failure == null ? $"{folder.Folder} · {folder.Result!.Errors:N0} læsefejl" : folder.Failure));
         }
         catch (Exception error)
         {
@@ -148,19 +159,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private string ReviewMissingModels(string scanRoot)
+    private string ReviewMissingModels(IReadOnlyList<ModelEntry> missing, string? relativeTo)
     {
-        var missing = library.Load(scanRoot).Where(model => model.Missing)
-            .OrderBy(model => model.Path, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
-        if (missing.Length == 0) return "";
-
-        var dialog = new MissingFilesWindow(missing, scanRoot, appearance.Theme) { Owner = this };
-        if (dialog.ShowDialog() != true) return $" · {missing.Length:N0} manglende poster beholdt";
+        if (missing.Count == 0) return "";
+        var ordered = missing.OrderBy(model => model.Path, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var dialog = new MissingFilesWindow(ordered, relativeTo, appearance.Theme) { Owner = this };
+        if (dialog.ShowDialog() != true) return $" · {ordered.Length:N0} manglende poster beholdt";
 
         try
         {
-            int removed = library.RemoveMissing(missing.Select(model => model.Path).ToArray());
+            int removed = library.RemoveMissing(ordered.Select(model => model.Path).ToArray());
             return $" · {removed:N0} manglende poster slettet";
         }
         catch (Exception error)
@@ -518,7 +526,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private sealed class ModelRow(ModelEntry entry, string root) : INotifyPropertyChanged
+    private sealed class ModelRow(ModelEntry entry, string? root) : INotifyPropertyChanged
     {
         private ModelEntry entry = entry;
         public ModelEntry Entry

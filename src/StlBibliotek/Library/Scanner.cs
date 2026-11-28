@@ -7,7 +7,7 @@ internal sealed record ScanResult(List<ScannedFile> Files, int Errors);
 
 internal static class Scanner
 {
-    public static ScanResult Scan(string root, IProgress<int> progress)
+    public static ScanResult Scan(string root, Action<int>? progress = null)
     {
         if (!Directory.Exists(root))
             throw new DirectoryNotFoundException($"Kan ikke åbne {root}. Kontrollér drevet eller vælg en anden mappe.");
@@ -34,7 +34,7 @@ internal static class Scanner
                         {
                             var info = new FileInfo(path);
                             files.Add(new(path, info.Length, info.LastWriteTimeUtc.Ticks));
-                            if (files.Count % 100 == 0) progress.Report(files.Count);
+                            if (files.Count % 100 == 0) progress?.Invoke(files.Count);
                         }
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
