@@ -24,3 +24,14 @@ Hvis testplatformens proceskommunikation er begrænset i dit miljø, kan du kør
 Du kan også åbne [StlBibliotek.slnx](StlBibliotek.slnx) i Visual Studio. Kildekoden ligger i [src/StlBibliotek](src/StlBibliotek), og xUnit-testene ligger i [tests/StlBibliotek.Tests](tests/StlBibliotek.Tests).
 
 Klik på **Scan bibliotek** første gang og igen, når du har tilføjet eller ændret filer. Efter scanningen kan du gennemgå manglende filer og vælge, om deres katalogposter skal beholdes eller slettes. Sletning fjerner også posternes noter og printstatus. En flyttet eller omdøbt fil registreres som en ny post.
+
+## Hent fra GitHub
+
+Åbn **Releases** i GitHub-repositoriet, og hent `StlBibliotek-win-x64.zip`. Pak hele ZIP-filen ud, og start `StlBibliotek.exe`. Pakken indeholder den nødvendige .NET-runtime.
+
+Workflowet bygger og tester ved pushes til `master`, pull requests og manuelle kørsler. Efter et vellykket build ligger ZIP-filen også under **Actions → Artifacts**. Når workflowet er på GitHub, kan du pushe et nyt versionstag, f.eks. `v1.0.0`, for at udgive ZIP-filen under **Releases**:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```

@@ -1,0 +1,97 @@
+name: Build, test and publish Windows
+
+on:
+  push:
+    branches: [master]
+    tags: ['v[0-9]*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: '10.0.x'
+
+      - name: Restore solution
+        run: dotnet restore StlBibliotek.slnx
+
+      - name: Build solution
+        run: dotnet build StlBibliotek.slnx --configuration Release --no-restore
+
+      - name: Run tests
+        run: dotnet run --project tests/StlBibliotek.Tests/StlBibliotek.Tests.csproj --configuration Release --no-build --no-restore
+
+      - name: Publish self-contained Windows x64 app
+        run: >-
+          dotnet publish src/StlBibliotek/StlBibliotek.csproj --configuration Release
+          --runtime win-x64 --self-contained true --output artifacts/windows-x64
+
+      - name: Create ZIP
+        shell: pwsh
+        run: |
+          if (!(Test-Path artifacts/windows-x64/StlBibliotek.exe -PathType Leaf) -or
+              !(Test-Path artifacts/windows-x64/coreclr.dll -PathType Leaf)) {
+            throw 'The Windows executable or its bundled runtime is missing.'
+          }
+          Compress-Archive -Path artifacts/windows-x64/* -DestinationPath artifacts/StlBibliotek-win-x64.zip
+
+      - name: Upload ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/StlBibliotek-win-x64.zip
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: StlBibliotek-win-x64.zip
+          path: release
+          skip-decompress: true
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          asset_name=StlBibliotek-win-x64.zip
+          asset="release/$asset_name"
+          test -s "$asset"
+
+          if assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            if ! grep -Fxq "$asset_name" <<< "$assets"; then
+              gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            flags=()
+            if [[ "$TAG" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --generate-notes "${flags[@]}"
+          fi
