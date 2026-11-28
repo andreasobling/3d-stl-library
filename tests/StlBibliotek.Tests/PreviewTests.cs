@@ -22,7 +22,7 @@ public class PreviewTests
             endsolid triangle
             """);
 
-        var preview = StlPreview.Load(file, default);
+        var preview = StlPreview.Load(file, TestContext.Current.CancellationToken);
 
         Assert.Equal(1, preview.Triangles);
         Assert.Equal(new Vector3D(2, 3, 0), preview.Size);
@@ -42,7 +42,7 @@ public class PreviewTests
             WriteFace(writer, 0, 0, 2, 0, 0, 3);
         }
 
-        var preview = StlPreview.Load(file, default);
+        var preview = StlPreview.Load(file, TestContext.Current.CancellationToken);
         Assert.Equal(1, preview.Triangles);
         Assert.Equal(new Vector3D(2, 3, 0), preview.Size);
     }
@@ -64,7 +64,7 @@ public class PreviewTests
             }
         }
 
-        var preview = StlPreview.Load(file, default);
+        var preview = StlPreview.Load(file, TestContext.Current.CancellationToken);
         Assert.True(preview.Simplified);
         Assert.Equal(side * side * 2, preview.Triangles);
         Assert.InRange(preview.Mesh.TriangleIndices.Count / 3, 1, 240_000);
@@ -84,7 +84,7 @@ public class PreviewTests
     {
         using var directory = new TestDirectory();
         string file = directory.Write("broken.stl", "solid broken\nfacet normal 0 0 1");
-        Assert.Throws<InvalidDataException>(() => StlPreview.Load(file, default));
+        Assert.Throws<InvalidDataException>(() => StlPreview.Load(file, TestContext.Current.CancellationToken));
         Assert.Throws<OperationCanceledException>(() => StlPreview.Load(file, new CancellationToken(true)));
     }
 

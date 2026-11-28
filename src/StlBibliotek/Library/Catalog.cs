@@ -89,6 +89,31 @@ internal sealed class Catalog : IDisposable
         }
     }
 
+    public int RemoveMissing(IReadOnlyList<string> paths)
+    {
+        int removed = 0;
+        Execute("BEGIN IMMEDIATE");
+        try
+        {
+            using var delete = new Statement(this, "DELETE FROM models WHERE path_key=?1 AND missing=1");
+            foreach (string path in paths)
+            {
+                if (File.Exists(path)) continue;
+                delete.Bind(1, Key(path));
+                delete.Run();
+                removed += sqlite3_changes(db);
+                delete.Reset();
+            }
+            Execute("COMMIT");
+            return removed;
+        }
+        catch
+        {
+            Execute("ROLLBACK");
+            throw;
+        }
+    }
+
     private static string Key(string path) => Path.TrimEndingDirectorySeparator(path).ToUpperInvariant();
 
     private static string Pattern(string root)
@@ -152,6 +177,7 @@ internal sealed class Catalog : IDisposable
     }
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_open([MarshalAs(UnmanagedType.LPUTF8Str)] string file, out IntPtr db);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_changes(IntPtr db);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_close(IntPtr db);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_busy_timeout(IntPtr db, int milliseconds);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr sqlite3_errmsg(IntPtr db);

@@ -8,9 +8,9 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        string database = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "StlBibliotek", "catalog.db");
-        MainWindow = new MainWindow(new LocalLibrary(database));
+        string dataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StlBibliotek");
+        MainWindow = new MainWindow(new LocalLibrary(Path.Combine(dataDirectory, "catalog.db")),
+            new AppearanceSettingsStore(Path.Combine(dataDirectory, "appearance.json")));
         MainWindow.Show();
     }
 }

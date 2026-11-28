@@ -68,4 +68,27 @@ public class LibraryIntegrationTests
         catalog.Update(directory.Path, new ScanResult([], Errors: 1));
         Assert.Equal(new ModelEntry(model, "", false, false), Assert.Single(catalog.Load(directory.Path)));
     }
+    [Fact]
+    public void RemovesOnlyConfirmedMissingRecordsAndKeepsFilesThatReappear()
+    {
+        using var directory = new TestDirectory();
+        string missing = directory.Write("missing.stl");
+        string unconfirmed = directory.Write("unconfirmed.stl");
+        string restored = directory.Write("restored.stl");
+        string present = directory.Write("present.stl");
+        using var library = new LocalLibrary(Path.Combine(directory.Path, "catalog.db"));
+        var progress = new Progress<int>();
+        library.Scan(directory.Path, progress);
+        library.Save(missing, "Test note", true);
+        foreach (string path in new[] { missing, restored, unconfirmed }) File.Delete(path);
+        library.Scan(directory.Path, progress);
+        File.WriteAllText(restored, "");
+
+        Assert.Equal(1, library.RemoveMissing(new[] { missing, restored, present }));
+        Assert.False(File.Exists(missing));
+        Assert.True(File.Exists(restored));
+        Assert.True(File.Exists(present));
+        Assert.Equal(new[] { present, restored, unconfirmed }.Order(), library.Load(directory.Path).Select(model => model.Path).Order());
+        Assert.True(library.Load(directory.Path).Single(model => model.Path == unconfirmed).Missing);
+    }
 }

@@ -13,6 +13,9 @@ namespace StlBibliotek;
 public partial class MainWindow : Window
 {
     private readonly ILibrary library;
+    private readonly AppearanceSettingsStore? appearanceStore;
+    private AppearanceSettings appearance;
+    private bool appearanceReady;
     private readonly DispatcherTimer noteTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private ICollectionView? view;
     private ModelRow? active;
@@ -27,10 +30,17 @@ public partial class MainWindow : Window
     private int photoIndex;
     private int photoRequest;
 
-    internal MainWindow(ILibrary library)
+    internal MainWindow(ILibrary library, AppearanceSettingsStore? appearanceStore = null)
     {
         this.library = library;
+        this.appearanceStore = appearanceStore;
+        appearance = appearanceStore?.Load() ?? new();
         InitializeComponent();
+        ThemePicker.SelectedIndex = (int)appearance.Theme;
+        ApplyTheme();
+        ApplyPanelLayout();
+        SourceInitialized += (_, _) => ThemePalette.ApplyTitleBar(this, appearance.Theme);
+        appearanceReady = true;
         ResetCamera();
         noteTimer.Tick += (_, _) => SaveNote();
         try
@@ -74,6 +84,12 @@ public partial class MainWindow : Window
         if (ScanButton.IsEnabled) SetCount();
     }
 
+    private void ResizeFileColumns(object sender, SizeChangedEventArgs e)
+    {
+        double available = e.NewSize.Width - FileStatusColumn.Width.Value - SystemParameters.VerticalScrollBarWidth;
+        FileNameColumn.Width = new DataGridLength(Math.Max(20, available));
+    }
+
     private void SetCount()
     {
         int count = Files.Items.Count;
@@ -111,11 +127,16 @@ public partial class MainWindow : Window
         try
         {
             var result = await Task.Run(() => library.Scan(scanRoot, progress));
-            if (!SaveNote(showError: true)) return;
-            RefreshLibrary();
-            Status.Text = $"Scanning færdig · {result.Files.Count:N0} STL-filer fundet";
+            if (!IsLoaded || !SaveNote(showError: true)) return;
+
+            string summary = $"Scanning færdig · {result.Files.Count:N0} STL-filer fundet";
             if (result.Errors > 0)
-                Status.Text += $" · {result.Errors:N0} læsefejl. Tidligere registrerede filer beholder deres status.";
+                summary += $" · {result.Errors:N0} læsefejl. Tidligere registrerede filer beholder deres status.";
+            else
+                summary += ReviewMissingModels(scanRoot);
+
+            RefreshLibrary();
+            Status.Text = summary;
         }
         catch (Exception error)
         {
@@ -124,6 +145,96 @@ public partial class MainWindow : Window
         finally
         {
             ScanButton.IsEnabled = FolderButton.IsEnabled = true;
+        }
+    }
+
+    private string ReviewMissingModels(string scanRoot)
+    {
+        var missing = library.Load(scanRoot).Where(model => model.Missing)
+            .OrderBy(model => model.Path, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        if (missing.Length == 0) return "";
+
+        var dialog = new MissingFilesWindow(missing, scanRoot, appearance.Theme) { Owner = this };
+        if (dialog.ShowDialog() != true) return $" · {missing.Length:N0} manglende poster beholdt";
+
+        try
+        {
+            int removed = library.RemoveMissing(missing.Select(model => model.Path).ToArray());
+            return $" · {removed:N0} manglende poster slettet";
+        }
+        catch (Exception error)
+        {
+            return $" · Poster kunne ikke slettes. {error.Message}";
+        }
+    }
+
+    private void ChangeTheme(object sender, SelectionChangedEventArgs e)
+    {
+        if (!appearanceReady || ThemePicker.SelectedItem is not ComboBoxItem { Tag: string tag } ||
+            !Enum.TryParse<AppTheme>(tag, out var theme)) return;
+
+        appearance = appearance with { Theme = theme };
+        ApplyTheme();
+        PersistAppearance();
+    }
+
+    private void ApplyTheme()
+    {
+        ThemePalette.Apply(Resources, appearance.Theme);
+        ThemePalette.ApplyTitleBar(this, appearance.Theme);
+    }
+
+    private void ApplyPanelLayout()
+    {
+        ListColumn.Width = new GridLength(appearance.ListShare ?? 0.36, GridUnitType.Star);
+        PreviewColumn.Width = new GridLength(1 - (appearance.ListShare ?? 0.36), GridUnitType.Star);
+        DetailsRow.Height = appearance.DetailsHeight is { } height ? new GridLength(height) : GridLength.Auto;
+        SetNoteHeight();
+    }
+
+    private void SavePanelLayout(object sender, RoutedEventArgs e)
+    {
+        if (!appearanceReady || e is KeyEventArgs { Key: not (Key.Left or Key.Right or Key.Up or Key.Down) }) return;
+
+        double left = ListColumn.Width.Value;
+        double right = PreviewColumn.Width.Value;
+        appearance = appearance with
+        {
+            ListShare = left / (left + right),
+            DetailsHeight = DetailsRow.Height.IsAuto ? null : DetailsRow.Height.Value
+        };
+        SetNoteHeight();
+        PersistAppearance();
+    }
+
+    private void ResetLayout(object sender, RoutedEventArgs e)
+    {
+        appearance = appearance with { ListShare = null, DetailsHeight = null };
+        ApplyPanelLayout();
+        PersistAppearance();
+    }
+
+    private void SetNoteHeight()
+    {
+        Note.MaxHeight = DetailsRow.Height.IsAuto ? 96 : double.PositiveInfinity;
+    }
+
+    private void ModelPanelSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Reserve enough room for the model title, divider and preview as the window shrinks.
+        DetailsRow.MaxHeight = Math.Max(DetailsRow.MinHeight, e.NewSize.Height - 165);
+    }
+
+    private void PersistAppearance()
+    {
+        try
+        {
+            appearanceStore?.Save(appearance);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = $"Indstillingerne kunne ikke gemmes. {error.Message}";
         }
     }
 

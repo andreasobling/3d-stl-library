@@ -6,6 +6,7 @@ internal interface ILibrary : IDisposable
     IReadOnlyList<ModelEntry> Load(string root);
     void Save(string path, string note, bool printed);
     ScanResult Scan(string root, IProgress<int> progress);
+    int RemoveMissing(IReadOnlyList<string> paths);
 }
 
 internal sealed class LocalLibrary(string database) : ILibrary
@@ -30,6 +31,8 @@ internal sealed class LocalLibrary(string database) : ILibrary
         connection.Update(root, scan);
         return scan;
     }
+
+    public int RemoveMissing(IReadOnlyList<string> paths) => catalog.Value.RemoveMissing(paths);
 
     public void Dispose()
     {
